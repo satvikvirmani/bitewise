@@ -4,6 +4,7 @@ import cors from 'cors';
 import helmet from 'helmet';
 import { PrismaClient } from '@prisma/client';
 import logger from './utils/logger.js';
+import { getClientId } from './utils/swiggyDcr.js';
 import { AuthService } from './services/authService.js';
 import { McpService } from './services/mcpService.js';
 import { AgentService } from './services/agentService.js';
@@ -21,7 +22,7 @@ const prisma = new PrismaClient({
 
 const authService = new AuthService(prisma);
 const mcpService = new McpService();
-const agentService = new AgentService(prisma, mcpService);
+const agentService = new AgentService(prisma, mcpService, authService);
 
 // ─── Express app ─────────────────────────────────────────────────────
 
@@ -66,7 +67,8 @@ apiRouter.use('/auth', createAuthRouter(authService));
 
 // Protected routes (auth required)
 const protect = authMiddleware(authService);
-apiRouter.use('/user', protect, createUserRouter(prisma));
+apiRouter.use('/user', protect, createUserRouter(prisma, authService, mcpService));
+
 apiRouter.use('/agent', protect, createAgentRouter(agentService));
 apiRouter.use('/orders', protect, createOrderRouter(prisma, mcpService));
 
@@ -104,10 +106,18 @@ async function start() {
     await prisma.$connect();
     logger.info('Database connected');
 
+    // Pre-register BiteWise as an OAuth client with Swiggy MCP (DCR).
+    // This is non-fatal — it will retry automatically on the first login request.
+    try {
+      await getClientId();
+    } catch (err) {
+      logger.warn('Swiggy DCR pre-flight failed (will retry on first login)', { error: err.message });
+    }
+
     app.listen(PORT, () => {
       logger.info(`🍽️  BiteWise API running on port ${PORT}`);
       logger.info(`   Environment: ${process.env.NODE_ENV || 'development'}`);
-      logger.info(`   MCP Mode: ${mcpService.isStubbed ? 'Stubbed' : 'Live'}`);
+      logger.info(`   MCP endpoint: ${process.env.SWIGGY_MCP_FOOD_URL || 'https://mcp.swiggy.com/food'}`);
       logger.info(`   Gemini: ${process.env.GEMINI_API_KEY ? 'Connected' : 'Fallback mode'}`);
     });
   } catch (err) {
