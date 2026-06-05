@@ -1,0 +1,113 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─── Users ───────────────────────────────────────────────────────────
+
+model User {
+  id        String   @id @default(uuid()) @db.Uuid
+  swiggyId  String   @unique @map("swiggy_id") @db.VarChar(255)
+  email     String?  @db.VarChar(255)
+  name      String?  @db.VarChar(255)
+  dietPref  String   @default("both") @map("diet_pref") @db.VarChar(20) // 'veg', 'non_veg', 'both'
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  oauthTokens   OauthToken[]
+  sessions      Session[]
+  addresses     Address[]
+  agentSessions AgentSession[]
+  orders        Order[]
+
+  @@map("users")
+}
+
+// ─── OAuth Tokens (encrypted at rest) ────────────────────────────────
+
+model OauthToken {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  accessToken  String   @map("access_token") @db.Text // AES-256 encrypted
+  refreshToken String   @map("refresh_token") @db.Text // AES-256 encrypted
+  expiresAt    DateTime @map("expires_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("oauth_tokens")
+}
+
+// ─── Sessions ────────────────────────────────────────────────────────
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  jwtToken  String   @map("jwt_token") @db.Text
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+// ─── Addresses ───────────────────────────────────────────────────────
+
+model Address {
+  id              String  @id @default(uuid()) @db.Uuid
+  userId          String  @map("user_id") @db.Uuid
+  label           String? @db.VarChar(100) // 'Home', 'Work', etc.
+  fullAddress     String  @map("full_address") @db.Text
+  lat             Decimal? @db.Decimal(10, 8)
+  lng             Decimal? @db.Decimal(11, 8)
+  isDefault       Boolean @default(false) @map("is_default")
+  swiggyAddressId String? @map("swiggy_address_id") @db.VarChar(255)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("addresses")
+}
+
+// ─── Agent Sessions ──────────────────────────────────────────────────
+
+model AgentSession {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @map("user_id") @db.Uuid
+  prompt       String   @db.Text
+  parsedIntent Json?    @map("parsed_intent") @db.JsonB
+  results      Json?    @db.JsonB
+  status       String   @default("active") @db.VarChar(50) // 'active', 'ordered', 'cancelled'
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@map("agent_sessions")
+}
+
+// ─── Orders ──────────────────────────────────────────────────────────
+
+model Order {
+  id             String    @id @default(uuid()) @db.Uuid
+  userId         String    @map("user_id") @db.Uuid
+  agentSessionId String?   @map("agent_session_id") @db.Uuid
+  swiggyOrderId  String    @unique @map("swiggy_order_id") @db.VarChar(255)
+  restaurantName String?   @map("restaurant_name") @db.VarChar(255)
+  itemName       String?   @map("item_name") @db.VarChar(255)
+  totalPrice     Decimal?  @map("total_price") @db.Decimal(10, 2)
+  status         String?   @db.VarChar(100)
+  placedAt       DateTime  @default(now()) @map("placed_at")
+  deliveredAt    DateTime? @map("delivered_at")
+  rating         Int?      @db.SmallInt // post-delivery feedback (1–5)
+  rawPayload     Json?     @map("raw_payload") @db.JsonB // full Swiggy order response
+
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agentSession AgentSession? @relation(fields: [agentSessionId], references: [id])
+
+  @@map("orders")
+}
