@@ -1,0 +1,83 @@
+# ─── OS ────────────────────────────────────
+.DS_Store
+Thumbs.db
+*.log
+
+# ─── IDE ───────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# ─── Environment (never commit secrets) ────
+# .env.example IS committed — it's the template
+.env
+.env.local
+.env.*.local
+.env.example
+backend/.env
+app/.env
+
+# ─── Node ──────────────────────────────────
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ─── Backend ───────────────────────────────
+backend/node_modules/
+backend/dist/
+
+# ─── Prisma ────────────────────────────────
+# Keep migrations/ (they define the DB schema history)
+# Ignore generated client (regenerated on install)
+backend/node_modules/.prisma/
+
+# ─── Flutter ───────────────────────────────
+app/.dart_tool/
+app/.packages
+app/build/
+app/.flutter-plugins
+app/.flutter-plugins-dependencies
+# pubspec.lock IS committed for reproducible builds
+# app/pubspec.lock  ← do NOT ignore
+
+# ─── Flutter generated/ephemeral ───────────
+app/ios/Flutter/Generated.xcconfig
+app/ios/Flutter/flutter_export_environment.sh
+app/ios/Flutter/ephemeral/
+app/macos/Flutter/GeneratedPluginRegistrant.swift
+app/macos/Flutter/ephemeral/
+app/web/
+
+# ─── iOS ───────────────────────────────────
+app/ios/Pods/
+app/ios/.symlinks/
+app/ios/Flutter/Flutter.framework
+app/ios/Flutter/Flutter.podspec
+app/ios/Flutter/app.flx
+app/ios/Flutter/app.zip
+app/ios/Flutter/engine/
+app/ios/Flutter/flutter_assets/
+app/ios/ServiceDefinitions.json
+
+# ─── Android ───────────────────────────────
+app/android/.gradle/
+app/android/local.properties
+app/android/key.properties
+app/android/**/*.jks
+
+# ─── macOS ─────────────────────────────────
+app/macos/Pods/
+app/macos/.symlinks/
+
+# ─── Docker / data volumes ─────────────────
+postgres_data/
+redis_data/
+
+# ─── Build artifacts ───────────────────────
+*.apk
+*.ipa
+*.aab
+*.dSYM.zip
+*.dSYM
