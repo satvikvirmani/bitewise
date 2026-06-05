@@ -54,12 +54,19 @@ class ApiService {
 
   Future<Map<String, dynamic>> authCallback({
     required String code,
-    String? codeVerifier,
+    required String state,
   }) async {
     final response = await _dio.post('/auth/callback', data: {
       'code': code,
-      'code_verifier': codeVerifier,
+      'state': state,
     });
+    return response.data;
+  }
+
+  /// Poll the backend for the result of a pending OAuth flow.
+  /// Returns { status: 'pending' | 'complete' | 'error', jwt?, user?, message? }
+  Future<Map<String, dynamic>> pollAuth(String state) async {
+    final response = await _dio.get('/auth/poll/$state');
     return response.data;
   }
 
@@ -76,6 +83,13 @@ class ApiService {
 
   Future<Map<String, dynamic>> getProfile() async {
     final response = await _dio.get('/user/profile');
+    return response.data;
+  }
+
+  /// Trigger a Swiggy MCP get_addresses sync and return the address list.
+  /// Called after login so the user's Swiggy addresses are available immediately.
+  Future<Map<String, dynamic>> syncAddresses() async {
+    final response = await _dio.get('/user/addresses/sync');
     return response.data;
   }
 
