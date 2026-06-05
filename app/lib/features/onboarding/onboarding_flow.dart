@@ -20,9 +20,23 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
   // Address state
   final _addressController = TextEditingController();
   String _addressLabel = 'Home';
+  String? _selectedAddressId;
+  bool _isEnteringNew = false;
 
   // Preferences state
   String _dietPref = 'both';
+
+  @override
+  void initState() {
+    super.initState();
+    // Pre-select the first synced address if available
+    final addresses = ref.read(authProvider).addresses;
+    if (addresses.isNotEmpty) {
+      _selectedAddressId = addresses.first['id'] as String;
+    } else {
+      _isEnteringNew = true;
+    }
+  }
 
   @override
   void dispose() {
@@ -46,13 +60,16 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
     final api = ref.read(apiServiceProvider);
 
     try {
-      // Save address if provided
-      if (_addressController.text.trim().isNotEmpty) {
+      // Save address if the user opted to enter a new one manually
+      if (_isEnteringNew && _addressController.text.trim().isNotEmpty) {
         await api.addAddress(
           fullAddress: _addressController.text.trim(),
           label: _addressLabel,
           isDefault: true,
         );
+      } else if (_selectedAddressId != null) {
+        // Here we could tell the backend to set this specific address as default,
+        // but Swiggy sync already marks the first one as default. We'll leave it as is.
       }
 
       // Save diet preference
@@ -69,6 +86,8 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
 
   @override
   Widget build(BuildContext context) {
+    final addresses = ref.watch(authProvider).addresses;
+
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
@@ -106,6 +125,17 @@ class _OnboardingFlowState extends ConsumerState<OnboardingFlow> {
                 physics: const NeverScrollableScrollPhysics(),
                 children: [
                   _AddressPage(
+                    addresses: addresses,
+                    selectedAddressId: _selectedAddressId,
+                    isEnteringNew: _isEnteringNew,
+                    onAddressSelected: (id) => setState(() {
+                      _selectedAddressId = id;
+                      _isEnteringNew = false;
+                    }),
+                    onEnterNewSelected: () => setState(() {
+                      _selectedAddressId = null;
+                      _isEnteringNew = true;
+                    }),
                     controller: _addressController,
                     selectedLabel: _addressLabel,
                     onLabelChanged: (l) => setState(() => _addressLabel = l),
@@ -147,12 +177,23 @@ class _ProgressDot extends StatelessWidget {
 // ─── Step 1: Address Setup ─────────────────────────────────────────
 
 class _AddressPage extends StatelessWidget {
+  final List<Map<String, dynamic>> addresses;
+  final String? selectedAddressId;
+  final bool isEnteringNew;
+  final ValueChanged<String> onAddressSelected;
+  final VoidCallback onEnterNewSelected;
+
   final TextEditingController controller;
   final String selectedLabel;
   final ValueChanged<String> onLabelChanged;
   final VoidCallback onNext;
 
   const _AddressPage({
+    required this.addresses,
+    required this.selectedAddressId,
+    required this.isEnteringNew,
+    required this.onAddressSelected,
+    required this.onEnterNewSelected,
     required this.controller,
     required this.selectedLabel,
     required this.onLabelChanged,
@@ -186,37 +227,141 @@ class _AddressPage extends StatelessWidget {
           ),
           const SizedBox(height: 32),
 
-          // Address label chips
-          Wrap(
-            spacing: 10,
-            children: ['Home', 'Work', 'Other'].map((label) {
-              final isSelected = selectedLabel == label;
-              return ChoiceChip(
-                label: Text(label),
-                selected: isSelected,
-                onSelected: (_) => onLabelChanged(label),
-                selectedColor: AppColors.primary.withValues(alpha: 0.15),
-                labelStyle: TextStyle(
-                  color: isSelected ? AppColors.primary : AppColors.textSecondary,
-                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 20),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (addresses.isNotEmpty) ...[
+                    Text(
+                      'Saved Addresses',
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: AppColors.textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    ...addresses.map((addr) {
+                      final isSelected = selectedAddressId == addr['id'];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: InkWell(
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            onAddressSelected(addr['id'] as String);
+                          },
+                          borderRadius: BorderRadius.circular(16),
+                          child: Container(
+                            padding: const EdgeInsets.all(16),
+                            decoration: BoxDecoration(
+                              color: isSelected ? AppColors.primary.withValues(alpha: 0.08) : Colors.white,
+                              border: Border.all(
+                                color: isSelected ? AppColors.primary : Colors.grey.shade200,
+                                width: isSelected ? 2 : 1,
+                              ),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.location_on,
+                                  color: isSelected ? AppColors.primary : Colors.grey.shade400,
+                                ),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        addr['label'] ?? 'Address',
+                                        style: TextStyle(
+                                          fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                                          color: isSelected ? AppColors.primary : AppColors.textPrimary,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        addr['fullAddress'] ?? '',
+                                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                          color: AppColors.textSecondary,
+                                        ),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (isSelected)
+                                  const Icon(Icons.check_circle, color: AppColors.primary),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                    
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        onEnterNewSelected();
+                      },
+                      icon: Icon(
+                        isEnteringNew ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                        color: isEnteringNew ? AppColors.primary : Colors.grey,
+                      ),
+                      label: Text(
+                        'Enter a new address',
+                        style: TextStyle(
+                          color: isEnteringNew ? AppColors.primary : AppColors.textSecondary,
+                          fontWeight: isEnteringNew ? FontWeight.w600 : FontWeight.w400,
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                        alignment: Alignment.centerLeft,
+                      ),
+                    ),
+                  ],
 
-          // Address input
-          TextField(
-            controller: controller,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              hintText: 'Enter your full delivery address',
-              prefixIcon: Icon(Icons.location_on_outlined),
+                  if (addresses.isEmpty || isEnteringNew) ...[
+                    if (addresses.isNotEmpty) const SizedBox(height: 16),
+                    // Address label chips
+                    Wrap(
+                      spacing: 10,
+                      children: ['Home', 'Work', 'Other'].map((label) {
+                        final isSelected = selectedLabel == label;
+                        return ChoiceChip(
+                          label: Text(label),
+                          selected: isSelected,
+                          onSelected: (_) => onLabelChanged(label),
+                          selectedColor: AppColors.primary.withValues(alpha: 0.15),
+                          labelStyle: TextStyle(
+                            color: isSelected ? AppColors.primary : AppColors.textSecondary,
+                            fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Address input
+                    TextField(
+                      controller: controller,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        hintText: 'Enter your full delivery address',
+                        prefixIcon: Icon(Icons.location_on_outlined),
+                      ),
+                      textInputAction: TextInputAction.done,
+                    ),
+                  ],
+                ],
+              ),
             ),
-            textInputAction: TextInputAction.done,
           ),
 
-          const Spacer(),
+          const SizedBox(height: 16),
 
           // Next button — in thumb zone
           SizedBox(

@@ -27,8 +27,13 @@ export class McpService {
     }
 
     const body = JSON.stringify({
-      tool: toolName,
-      arguments: args,
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: {
+        name: toolName,
+        arguments: args,
+      },
+      id: Date.now().toString(), // JSON-RPC id is usually a string or number, toString() is safer
     });
 
     logger.info('MCP: Calling tool', { tool: toolName });
@@ -37,7 +42,8 @@ export class McpService {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
+        'Accept': 'application/json, text/event-stream',
+        'Authorization': `Bearer ${accessToken}`,
       },
       body,
     });
@@ -49,12 +55,18 @@ export class McpService {
 
     const result = await response.json();
 
-    if (!result.success) {
+    if (result.error) {
+      throw new Error(`MCP tool "${toolName}" returned JSON-RPC error: ${result.error.message || JSON.stringify(result.error)}`);
+    }
+
+    if (result.success === false) {
       throw new Error(`MCP tool "${toolName}" returned failure: ${result.message || 'unknown error'}`);
     }
 
     logger.info('MCP: Tool call succeeded', { tool: toolName });
-    return result.data;
+    
+    // Return standard MCP result or legacy data
+    return result.result ?? result.data ?? result;
   }
 
   // ─── Public tool wrappers ─────────────────────────────────────────────
@@ -155,18 +167,45 @@ export class McpService {
         });
 
         // Handle various response shapes Swiggy might return
-        if (Array.isArray(data)) return data;
+        let mcpArray = data;
+        if (data?.content && Array.isArray(data.content)) {
+          mcpArray = data.content;
+        } else if (data?.addresses) {
+          mcpArray = data.addresses;
+        } else if (data?.data && Array.isArray(data.data)) {
+          mcpArray = data.data;
+        }
 
-        // Wrapped object: { addresses: [...] } or { data: [...] }
-        if (data?.addresses) return data.addresses;
-        if (data?.data && Array.isArray(data.data)) return data.data;
-
-        // MCP text-content wrapper: [{ type: 'text', text: '[...]' }]
-        if (Array.isArray(data) && data[0]?.type === 'text') {
-          try {
-            const parsed = JSON.parse(data[0].text);
-            return Array.isArray(parsed) ? parsed : parsed?.addresses ?? [];
-          } catch { return []; }
+        if (Array.isArray(mcpArray)) {
+          // MCP text-content wrapper: [{ type: 'text', text: '[...]' }]
+          if (mcpArray[0]?.type === 'text') {
+            const text = mcpArray[0].text;
+            try {
+              // Try JSON first just in case
+              const parsed = JSON.parse(text);
+              return Array.isArray(parsed) ? parsed : parsed?.addresses ?? [];
+            } catch {
+              // Parse human-readable format: "1. [Label] Name: Address text (ID: id_string)"
+              const lines = text.split('\n');
+              const parsedAddresses = [];
+              const regex = /^\d+\.\s+(?:\[(.*?)\])?\s*[^:]*:\s*(.*)\s*\(ID:\s*(.+?)\)$/i;
+              
+              for (const line of lines) {
+                const match = line.match(regex);
+                if (match) {
+                  parsedAddresses.push({
+                    id: match[3].trim(),
+                    label: match[1] ? match[1].trim() : 'Saved Address',
+                    full_address: match[2].trim(),
+                    is_default: parsedAddresses.length === 0, // Assume first is default
+                  });
+                }
+              }
+              if (parsedAddresses.length > 0) return parsedAddresses;
+              return []; // Could not parse
+            }
+          }
+          return mcpArray; // Array of objects
         }
 
         return [];
