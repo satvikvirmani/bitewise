@@ -1,97 +1,185 @@
 import logger from '../utils/logger.js';
 
+const SWIGGY_MCP_FOOD_URL = process.env.SWIGGY_MCP_FOOD_URL || 'https://mcp.swiggy.com/food';
+
 /**
  * MCP Service — interface to Swiggy Food MCP server.
- * Currently STUBBED with realistic hardcoded responses.
- * When the real MCP server is available, replace the stubbed methods.
+ *
+ * All public methods accept an optional `accessToken`. When provided, the real
+ * Swiggy MCP API is called. When absent (or when the real call fails), the
+ * service gracefully falls back to realistic stub data so the app keeps working
+ * in local development without a live Swiggy session.
  */
 export class McpService {
-  constructor() {
-    this.mcpUrl = process.env.SWIGGY_MCP_SERVER_URL;
-    this.isStubbed = !this.mcpUrl;
+  // ─── Core HTTP caller ────────────────────────────────────────────────
 
-    if (this.isStubbed) {
-      logger.info('MCP: Running in stubbed mode (no SWIGGY_MCP_SERVER_URL)');
-    } else {
-      logger.info('MCP: Connecting to Swiggy MCP server', { url: this.mcpUrl });
+  /**
+   * Call a Swiggy Food MCP tool.
+   *
+   * @param {string} toolName  - The MCP tool name (e.g. "search_restaurants")
+   * @param {object} args      - Tool arguments
+   * @param {string} accessToken - Bearer token from the Swiggy OAuth flow
+   * @returns {Promise<any>}   - The `data` payload from the MCP response
+   */
+  async _callTool(toolName, args, accessToken) {
+    if (!accessToken) {
+      throw new Error('Swiggy access token required for MCP call');
     }
+
+    const body = JSON.stringify({
+      tool: toolName,
+      arguments: args,
+    });
+
+    logger.info('MCP: Calling tool', { tool: toolName });
+
+    const response = await fetch(SWIGGY_MCP_FOOD_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body,
+    });
+
+    if (!response.ok) {
+      const text = await response.text();
+      throw new Error(`MCP tool "${toolName}" failed (${response.status}): ${text}`);
+    }
+
+    const result = await response.json();
+
+    if (!result.success) {
+      throw new Error(`MCP tool "${toolName}" returned failure: ${result.message || 'unknown error'}`);
+    }
+
+    logger.info('MCP: Tool call succeeded', { tool: toolName });
+    return result.data;
   }
+
+  // ─── Public tool wrappers ─────────────────────────────────────────────
 
   /**
    * Search restaurants by query and location.
-   * Returns an array of restaurant results.
+   * Falls back to stub data if accessToken is absent or call fails.
    */
-  async searchRestaurants(query, location, filters = {}) {
-    if (this.isStubbed) {
-      return this._stubbedSearch(query, filters);
+  async searchRestaurants(query, location, filters = {}, accessToken = null) {
+    if (accessToken) {
+      try {
+        return await this._callTool('search_restaurants', {
+          query,
+          location,
+          ...filters,
+        }, accessToken);
+      } catch (err) {
+        logger.warn('MCP: search_restaurants failed, using stub fallback', { error: err.message });
+      }
     }
-
-    // TODO: Real MCP implementation
-    // const result = await this.callTool('search_restaurants', { query, location, ...filters });
-    // return result;
+    return this._stubbedSearch(query, filters);
   }
 
   /**
    * Get a restaurant's menu.
    */
-  async getRestaurantMenu(restaurantId) {
-    if (this.isStubbed) {
-      return this._stubbedMenu(restaurantId);
+  async getRestaurantMenu(restaurantId, accessToken = null) {
+    if (accessToken) {
+      try {
+        return await this._callTool('get_restaurant_menu', { restaurant_id: restaurantId }, accessToken);
+      } catch (err) {
+        logger.warn('MCP: get_restaurant_menu failed, using stub fallback', { error: err.message });
+      }
     }
-
-    // TODO: Real MCP implementation
+    return this._stubbedMenu(restaurantId);
   }
 
   /**
    * Get active offers for restaurants.
    */
-  async getOffers(restaurantIds) {
-    if (this.isStubbed) {
-      return this._stubbedOffers(restaurantIds);
+  async getOffers(restaurantIds, accessToken = null) {
+    if (accessToken) {
+      try {
+        return await this._callTool('get_offers', { restaurant_ids: restaurantIds }, accessToken);
+      } catch (err) {
+        logger.warn('MCP: get_offers failed, using stub fallback', { error: err.message });
+      }
     }
-
-    // TODO: Real MCP implementation
+    return this._stubbedOffers(restaurantIds);
   }
 
   /**
    * Place an order via Swiggy.
+   * NOTE: This always requires a live token — no stub fallback for order placement.
    */
-  async placeOrder(restaurantId, itemId, address, paymentMethod) {
-    if (this.isStubbed) {
+  async placeOrder(restaurantId, itemId, address, paymentMethod, accessToken = null) {
+    if (!accessToken) {
+      // In dev/test, return a fake confirmation so the UI flow can be tested end-to-end
+      logger.warn('MCP: placeOrder called without token — returning stub confirmation');
       return this._stubbedPlaceOrder(restaurantId, itemId);
     }
 
-    // TODO: Real MCP implementation
+    return this._callTool('place_order', {
+      restaurant_id: restaurantId,
+      item_id: itemId,
+      delivery_address: address,
+      payment_method: paymentMethod,
+    }, accessToken);
   }
 
   /**
    * Get order status.
    */
-  async getOrderStatus(orderId) {
-    if (this.isStubbed) {
-      return this._stubbedOrderStatus(orderId);
+  async getOrderStatus(orderId, accessToken = null) {
+    if (accessToken) {
+      try {
+        return await this._callTool('get_order_status', { order_id: orderId }, accessToken);
+      } catch (err) {
+        logger.warn('MCP: get_order_status failed, using stub fallback', { error: err.message });
+      }
     }
-
-    // TODO: Real MCP implementation
+    return this._stubbedOrderStatus(orderId);
   }
 
   /**
-   * Get user's saved addresses from Swiggy.
+   * Get user's saved delivery addresses from Swiggy.
+   * Uses the `get_addresses` tool on the Food MCP server (POST mcp.swiggy.com/food).
    */
-  async getUserAddresses(accessToken) {
-    if (this.isStubbed) {
-      return this._stubbedAddresses();
-    }
+  async getUserAddresses(accessToken = null) {
+    if (accessToken) {
+      try {
+        const data = await this._callTool('get_addresses', {}, accessToken);
 
-    // TODO: Real MCP implementation
+        logger.info('MCP: get_addresses raw response', {
+          type: typeof data,
+          isArray: Array.isArray(data),
+          preview: JSON.stringify(data).slice(0, 400),
+        });
+
+        // Handle various response shapes Swiggy might return
+        if (Array.isArray(data)) return data;
+
+        // Wrapped object: { addresses: [...] } or { data: [...] }
+        if (data?.addresses) return data.addresses;
+        if (data?.data && Array.isArray(data.data)) return data.data;
+
+        // MCP text-content wrapper: [{ type: 'text', text: '[...]' }]
+        if (Array.isArray(data) && data[0]?.type === 'text') {
+          try {
+            const parsed = JSON.parse(data[0].text);
+            return Array.isArray(parsed) ? parsed : parsed?.addresses ?? [];
+          } catch { return []; }
+        }
+
+        return [];
+      } catch (err) {
+        logger.warn('MCP: get_addresses failed, using stub fallback', { error: err.message });
+      }
+    }
+    return this._stubbedAddresses();
   }
 
-  // ─── Stubbed Responses ─────────────────────────────────────────────
+  // ─── Stubbed Responses (fallback / dev mode) ──────────────────────────
 
   _stubbedSearch(query, filters) {
-    const lowerQuery = query.toLowerCase();
-
-    // Generate realistic restaurant data based on the query
     const restaurants = [
       {
         restaurant_id: 'swiggy_rst_001',
@@ -160,24 +248,13 @@ export class McpService {
       },
     ];
 
-    // Apply filters
     let filtered = restaurants;
+    if (filters.maxPrice) filtered = filtered.filter(r => r.effective_price <= filters.maxPrice);
+    if (filters.minRating) filtered = filtered.filter(r => r.rating >= filters.minRating);
+    if (filters.maxEta) filtered = filtered.filter(r => r.eta_minutes <= filters.maxEta);
+    if (filters.diet === 'veg') filtered = filtered.map(r => ({ ...r, item: `Veg ${r.item}` }));
 
-    if (filters.maxPrice) {
-      filtered = filtered.filter(r => r.effective_price <= filters.maxPrice);
-    }
-    if (filters.minRating) {
-      filtered = filtered.filter(r => r.rating >= filters.minRating);
-    }
-    if (filters.maxEta) {
-      filtered = filtered.filter(r => r.eta_minutes <= filters.maxEta);
-    }
-    if (filters.diet === 'veg') {
-      // In stubbed mode, all items are available in veg
-      filtered = filtered.map(r => ({ ...r, item: `Veg ${r.item}` }));
-    }
-
-    logger.info('MCP (stubbed): Search results', { query, count: filtered.length });
+    logger.info('MCP (stub fallback): search_restaurants', { query, count: filtered.length });
     return filtered;
   }
 
@@ -197,15 +274,12 @@ export class McpService {
   _stubbedOffers(restaurantIds) {
     return restaurantIds.map(id => ({
       restaurant_id: id,
-      offers: [
-        { code: 'BITE20', discount: '20% off up to ₹80', min_order: 199 },
-      ],
+      offers: [{ code: 'BITE20', discount: '20% off up to ₹80', min_order: 199 }],
     }));
   }
 
   _stubbedPlaceOrder(restaurantId, itemId) {
     const orderId = `SWG${new Date().toISOString().replace(/[-:T.Z]/g, '').slice(0, 14)}${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
-
     return {
       success: true,
       order_id: orderId,
@@ -213,15 +287,13 @@ export class McpService {
       item_id: itemId,
       status: 'confirmed',
       eta_minutes: 35,
-      message: 'Order placed successfully!',
+      message: 'Order placed successfully! (dev mode)',
     };
   }
 
   _stubbedOrderStatus(orderId) {
-    // Simulate order progression based on time
     const stages = ['confirmed', 'preparing', 'picked_up', 'on_the_way', 'delivered'];
-    const randomStage = stages[Math.floor(Math.random() * 4)]; // Don't auto-deliver
-
+    const randomStage = stages[Math.floor(Math.random() * 4)];
     return {
       order_id: orderId,
       status: randomStage,

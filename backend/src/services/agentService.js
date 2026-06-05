@@ -42,9 +42,10 @@ Response format for clarification:
  * Agent Service — orchestrates Gemini API for natural language food ordering.
  */
 export class AgentService {
-  constructor(prisma, mcpService) {
+  constructor(prisma, mcpService, authService) {
     this.prisma = prisma;
     this.mcpService = mcpService;
+    this.authService = authService;
     this.genAI = null;
     this.model = null;
 
@@ -111,7 +112,12 @@ export class AgentService {
       };
     }
 
-    // Search restaurants via MCP (stubbed)
+    // Fetch Swiggy access token for real MCP calls (null if not authenticated / dev mode)
+    const swiggyToken = this.authService
+      ? await this.authService.getSwiggyToken(userId).catch(() => null)
+      : null;
+
+    // Search restaurants via MCP (real or stub fallback)
     const searchResults = await this.mcpService.searchRestaurants(
       parsedIntent.query,
       address,
@@ -121,7 +127,8 @@ export class AgentService {
         maxEta: parsedIntent.max_eta_minutes,
         diet: parsedIntent.diet || dietPref,
         cuisine: parsedIntent.cuisine,
-      }
+      },
+      swiggyToken
     );
 
     // Rank results
