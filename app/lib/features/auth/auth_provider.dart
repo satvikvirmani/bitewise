@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:app_links/app_links.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../shared/services/api_service.dart';
 import '../../shared/services/storage_service.dart';
 
@@ -36,7 +39,80 @@ class AuthNotifier extends StateNotifier<AuthState> {
   final ApiService _api;
   final StorageService _storage;
 
-  AuthNotifier(this._api, this._storage) : super(const AuthState());
+  late final AppLinks _appLinks;
+  StreamSubscription<Uri>? _linkSubscription;
+  String? _pendingCodeVerifier;
+
+  AuthNotifier(this._api, this._storage) : super(const AuthState()) {
+    _initDeepLinks();
+  }
+
+  void _initDeepLinks() {
+    _appLinks = AppLinks();
+    
+    _linkSubscription = _appLinks.uriLinkStream.listen((Uri? uri) {
+      if (uri != null) {
+        _handleDeepLink(uri);
+      }
+    }, onError: (err) {
+      debugPrint('Auth: Deep link error - $err');
+    });
+
+    _appLinks.getInitialLink().then((Uri? uri) {
+      if (uri != null) {
+        _handleDeepLink(uri);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _linkSubscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _handleDeepLink(Uri uri) async {
+    debugPrint('Auth: Received deep link: $uri');
+    final isCustomScheme = uri.scheme == 'bitewise' && uri.host == 'auth' && uri.path == '/callback';
+    final isLocalhost = (uri.scheme == 'http' || uri.scheme == 'https') && uri.path == '/auth/callback';
+    
+    debugPrint('Auth: isLocalhost=$isLocalhost, isCustomScheme=$isCustomScheme');
+
+    if (isCustomScheme || isLocalhost) {
+      final code = uri.queryParameters['code'];
+      final stateStr = uri.queryParameters['state'];
+      
+      debugPrint('Auth: code=$code, state=$stateStr');
+
+      if (code != null && stateStr != null) {
+        try {
+          state = const AuthState(status: AuthStatus.loading);
+          
+          final result = await _api.authCallback(
+            code: code,
+            state: stateStr,
+          );
+          
+          final jwt = result['jwt'] as String;
+          final user = result['user'] as Map<String, dynamic>;
+
+          await _storage.saveJwt(jwt);
+          await _storage.saveUserId(user['id']);
+
+          state = AuthState(
+            status: AuthStatus.needsOnboarding,
+            user: user,
+          );
+        } catch (e) {
+          debugPrint('Auth: Callback exchange failed - $e');
+          state = const AuthState(status: AuthStatus.unauthenticated, error: 'Login failed during code exchange.');
+        }
+      } else {
+        // If code or state is missing, fallback to unauthenticated
+        state = const AuthState(status: AuthStatus.unauthenticated, error: 'Invalid login redirect');
+      }
+    }
+  }
 
   /// Check existing session on app launch.
   Future<void> checkSession() async {
@@ -66,38 +142,34 @@ class AuthNotifier extends StateNotifier<AuthState> {
     }
   }
 
-  /// Login via Swiggy OAuth (stubbed).
+  /// Login via Swiggy OAuth (PKCE).
   Future<void> login() async {
-    state = state.copyWith(status: AuthStatus.loading);
-
     try {
-      // Step 1: Get auth URL (stubbed)
-      await _api.login();
-
-      // Step 2: Since OAuth is stubbed, directly call callback with mock code
-      // In production, flutter_appauth would handle the OAuth flow
-      final result = await _api.authCallback(
-        code: 'mock_auth_code',
-        codeVerifier: 'mock_verifier',
-      );
-
-      // Step 3: Store JWT and user data
-      final jwt = result['jwt'] as String;
-      final user = result['user'] as Map<String, dynamic>;
-
-      await _storage.saveJwt(jwt);
-      await _storage.saveUserId(user['id']);
-
-      state = AuthState(
-        status: AuthStatus.needsOnboarding,
-        user: user,
-      );
+      state = const AuthState(status: AuthStatus.loading);
+      
+      // Hit backend to generate OAuth URL
+      final authData = await _api.login();
+      final urlString = authData['url'];
+      
+      final uri = Uri.parse(urlString);
+      
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(
+          uri,
+          mode: LaunchMode.externalApplication,
+        );
+        // We stay in loading state while browser is open.
+        // The deep link handler will take over when we return.
+      } else {
+        throw Exception('Could not launch browser');
+      }
     } catch (e) {
       debugPrint('Auth: Login failed — $e');
-      state = AuthState(
+      state = const AuthState(
         status: AuthStatus.unauthenticated,
         error: 'Login failed. Please try again.',
       );
+      _pendingCodeVerifier = null;
     }
   }
 

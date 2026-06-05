@@ -54,13 +54,13 @@ class ApiService {
 
   Future<Map<String, dynamic>> authCallback({
     required String code,
-    String? codeVerifier,
+    required String state,
   }) async {
     final response = await _dio.post('/auth/callback', data: {
       'code': code,
-      'code_verifier': codeVerifier,
+      'state': state,
     });
-    return response.data;
+    return response.data as Map<String, dynamic>;
   }
 
   Future<void> logout() async {
@@ -102,6 +102,15 @@ class ApiService {
       'isDefault': isDefault,
     });
     return response.data;
+  }
+
+  Future<List<dynamic>> fetchSwiggyAddresses() async {
+    final response = await _dio.get('/user/swiggy-addresses');
+    print('Swiggy Addresses Response: ${response.data}');
+    if (response.data is List) {
+      return response.data as List<dynamic>;
+    }
+    return (response.data['addresses'] ?? []) as List<dynamic>;
   }
 
   // ─── Agent Endpoints ───────────────────────────────────────────

@@ -4,10 +4,12 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.12.1
+  sdk: ^3.8.1
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_web_plugins:
     sdk: flutter
 
   cupertino_icons: ^1.0.8
@@ -24,6 +26,10 @@ dependencies:
 
   # Secure Storage
   flutter_secure_storage: ^9.2.4
+
+  # Deep Links & URL Launching
+  url_launcher: ^6.3.1
+  app_links: ^6.3.3
 
   # Environment Config
   flutter_dotenv: ^5.2.1

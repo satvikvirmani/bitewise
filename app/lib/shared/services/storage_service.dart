@@ -14,6 +14,7 @@ class StorageService {
   static const _refreshTokenKey = 'bitewise_refresh_token';
   static const _userIdKey = 'bitewise_user_id';
   static const _onboardingCompleteKey = 'bitewise_onboarding_complete';
+  static const _codeVerifierKey = 'bitewise_code_verifier';
 
   final FlutterSecureStorage? _secureStorage;
   SharedPreferences? _prefs;
@@ -71,6 +72,11 @@ class StorageService {
 
   Future<String?> getAccessToken() => _read(_accessTokenKey);
   Future<String?> getRefreshToken() => _read(_refreshTokenKey);
+
+  // ─── PKCE Code Verifier ───────────────────────────────────────
+
+  Future<void> saveCodeVerifier(String verifier) => _write(_codeVerifierKey, verifier);
+  Future<String?> getCodeVerifier() => _read(_codeVerifierKey);
 
   // ─── User ID ──────────────────────────────────────────────────
 

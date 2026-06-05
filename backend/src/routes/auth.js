@@ -13,11 +13,11 @@ export function createAuthRouter(authService) {
    * Initiates the Swiggy OAuth flow. Returns the authorization URL.
    * The Flutter app opens this URL in ASWebAuth (iOS) / Chrome Custom Tab (Android).
    */
-  router.get('/login', (req, res) => {
+  router.get('/login', async (req, res) => {
     try {
-      const { url, state } = authService.getAuthorizationUrl();
+      const { url, state, codeVerifier } = await authService.getAuthorizationUrl();
       logger.info('Auth: Login initiated');
-      res.json({ url, state });
+      res.json({ url, state, codeVerifier });
     } catch (err) {
       logger.error('Auth: Login failed', { error: err.message });
       res.status(500).json({ error: 'login_failed', message: 'Failed to initiate login' });
@@ -31,7 +31,7 @@ export function createAuthRouter(authService) {
    */
   router.post('/callback', async (req, res) => {
     try {
-      const { code, code_verifier } = req.body;
+      const { code, state, redirect_uri } = req.body;
 
       if (!code) {
         return res.status(400).json({
@@ -39,8 +39,14 @@ export function createAuthRouter(authService) {
           message: 'Authorization code is required',
         });
       }
+      
+      const codeVerifier = authService.pendingVerifiers.get(state);
+      if (!codeVerifier) {
+        return res.status(400).json({ error: 'invalid_request', message: 'Invalid or expired state' });
+      }
+      authService.pendingVerifiers.delete(state);
 
-      const result = await authService.handleCallback(code, code_verifier);
+      const result = await authService.handleCallback(code, codeVerifier, redirect_uri);
 
       res.json({
         status: 'success',

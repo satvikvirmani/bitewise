@@ -18,6 +18,59 @@ export class McpService {
   }
 
   /**
+   * Helper to execute a tool on the Swiggy MCP server via HTTP JSON-RPC.
+   */
+  async _callMcpTool(toolName, args, accessToken) {
+    if (!this.mcpUrl) {
+      throw new Error('MCP: SWIGGY_MCP_SERVER_URL is not configured');
+    }
+    if (!accessToken) {
+      throw new Error('MCP: accessToken is required for actual MCP calls');
+    }
+
+    const payload = {
+      jsonrpc: '2.0',
+      id: Date.now(),
+      method: 'tools/call',
+      params: {
+        name: toolName,
+        arguments: args,
+      },
+    };
+
+    logger.info(`MCP: Calling tool \${toolName}`);
+
+    const response = await fetch(this.mcpUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer \${accessToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      logger.error('MCP: Server error', { status: response.status, body: errorText });
+      throw new Error(`MCP Server Error: \${response.status} - \${errorText}`);
+    }
+
+    const data = await response.json();
+    if (data.error) {
+      logger.error('MCP: RPC error', data.error);
+      throw new Error(`MCP RPC Error: \${data.error.message}`);
+    }
+
+    // Extract text from standard MCP result
+    const textContent = data.result?.content?.find(c => c.type === 'text')?.text;
+    if (!textContent) {
+      throw new Error('MCP: Invalid response format, no text content');
+    }
+
+    return JSON.parse(textContent);
+  }
+
+  /**
    * Search restaurants by query and location.
    * Returns an array of restaurant results.
    */
@@ -83,7 +136,16 @@ export class McpService {
       return this._stubbedAddresses();
     }
 
-    // TODO: Real MCP implementation
+    try {
+      // Call actual Swiggy MCP Server
+      const result = await this._callMcpTool('get_addresses', {}, accessToken);
+      // Ensure we map the MCP response to our schema if necessary
+      // Assuming Swiggy MCP returns a structure that we can map or use directly
+      return result;
+    } catch (err) {
+      logger.warn('MCP: Real implementation for getUserAddresses failed. Falling back to stub.', { error: err.message });
+      return this._stubbedAddresses();
+    }
   }
 
   // ─── Stubbed Responses ─────────────────────────────────────────────

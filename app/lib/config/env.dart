@@ -12,5 +12,5 @@ class Env {
       dotenv.env['SWIGGY_OAUTH_URL'] ?? 'https://oauth.swiggy.com';
 
   static String get swiggyRedirectUri =>
-      dotenv.env['SWIGGY_REDIRECT_URI'] ?? 'bitewise://auth/callback';
+      dotenv.env['SWIGGY_REDIRECT_URI'] ?? 'http://localhost:3000/auth/callback';
 }

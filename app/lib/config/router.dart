@@ -25,6 +25,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       final isOnSplash = state.matchedLocation == '/splash';
       final isOnLogin = state.matchedLocation == '/login';
       final isOnOnboarding = state.matchedLocation == '/onboarding';
+      final isCallback = state.uri.path == '/auth/callback';
+
+      // If we are on the callback route, do NOT redirect away yet.
+      // The deep link handler will process it and change the state.
+      if (isCallback) return null;
 
       switch (authState.status) {
         case AuthStatus.loading:
@@ -57,6 +62,15 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/login',
         builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: '/auth/callback',
+        builder: (context, state) => const Scaffold(
+          backgroundColor: Colors.white,
+          body: Center(
+            child: CircularProgressIndicator(),
+          ),
+        ),
       ),
       GoRoute(
         path: '/onboarding',

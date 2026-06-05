@@ -5,7 +5,7 @@ import logger from '../utils/logger.js';
  * User Routes — /api/v1/user/*
  * User profile and preferences management.
  */
-export function createUserRouter(prisma) {
+export function createUserRouter(prisma, mcpService, authService) {
   const router = Router();
 
   /**
@@ -85,6 +85,28 @@ export function createUserRouter(prisma) {
     } catch (err) {
       logger.error('User: Update profile failed', { error: err.message });
       res.status(500).json({ error: 'server_error', message: 'Failed to update profile' });
+    }
+  });
+
+  /**
+   * GET /user/swiggy-addresses
+   * Fetch saved delivery addresses from Swiggy via MCP.
+   */
+  router.get('/swiggy-addresses', async (req, res) => {
+    try {
+      // Get the user's latest Swiggy access token (decrypted)
+      const accessToken = await authService.getSwiggyToken(req.user.id);
+      
+      if (!accessToken) {
+        return res.status(401).json({ error: 'No valid Swiggy token found' });
+      }
+
+      // Call MCP service with the decrypted token
+      const addresses = await mcpService.getUserAddresses(accessToken);
+      res.json(addresses);
+    } catch (error) {
+      logger.error('User: Fetch Swiggy addresses failed', { error: error.message });
+      res.status(500).json({ error: 'server_error', message: 'Failed to fetch addresses' });
     }
   });
 

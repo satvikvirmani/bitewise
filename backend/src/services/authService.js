@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
+import crypto from 'node:crypto';
 import { encrypt, decrypt } from '../utils/encryption.js';
 import logger from '../utils/logger.js';
 
@@ -15,6 +16,8 @@ export class AuthService {
     this.prisma = prisma;
     this.jwtSecret = process.env.JWT_SECRET;
     this.encryptionKey = process.env.ENCRYPTION_KEY;
+    this.clientId = process.env.SWIGGY_CLIENT_ID || null;
+    this.pendingVerifiers = new Map(); // state -> codeVerifier
 
     if (!this.jwtSecret) {
       throw new Error('JWT_SECRET environment variable is required');
@@ -22,60 +25,117 @@ export class AuthService {
   }
 
   /**
-   * Generate the Swiggy OAuth authorization URL.
-   * STUBBED — returns a mock redirect URL until real credentials are available.
+   * Lazily fetches or registers a client ID using Dynamic Client Registration (DCR).
    */
-  getAuthorizationUrl() {
-    // TODO: Replace with real Swiggy OAuth URL when credentials are obtained
-    // Real implementation would be:
-    // const params = new URLSearchParams({
-    //   client_id: process.env.SWIGGY_CLIENT_ID,
-    //   redirect_uri: process.env.SWIGGY_REDIRECT_URI,
-    //   response_type: 'code',
-    //   scope: 'orders profile addresses',
-    //   code_challenge: codeChallenge,
-    //   code_challenge_method: 'S256',
-    // });
-    // return `${process.env.SWIGGY_OAUTH_URL}/authorize?${params}`;
-
-    logger.info('Auth: Generating stubbed OAuth URL');
-    return {
-      url: 'https://oauth.swiggy.com/authorize?stubbed=true',
-      state: uuidv4(),
-    };
+  async getClientId() {
+    if (this.clientId) return this.clientId;
+    
+    logger.info('Auth: Performing Dynamic Client Registration (DCR)');
+    const response = await fetch('https://mcp.swiggy.com/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'BiteWise',
+        redirect_uris: [process.env.SWIGGY_REDIRECT_URI || 'http://localhost:3000/auth/callback']
+      })
+    });
+    
+    if (!response.ok) {
+      const errorText = await response.text();
+      logger.error('Auth: DCR failed', { status: response.status, response: errorText });
+      throw new Error(`DCR failed: ${response.status}`);
+    }
+    const data = await response.json();
+    this.clientId = data.client_id;
+    logger.info('Auth: DCR successful', { clientId: this.clientId });
+    return this.clientId;
   }
 
   /**
-   * Exchange an authorization code for Swiggy tokens.
-   * STUBBED — returns mock user data and tokens.
+   * Generate the Swiggy OAuth PKCE authorization URL.
    */
-  async exchangeCodeForTokens(code, codeVerifier) {
-    // TODO: Replace with real token exchange when Swiggy OAuth is available
-    // Real implementation would POST to Swiggy's token endpoint with:
-    // { code, code_verifier, client_id, client_secret, grant_type: 'authorization_code' }
+  async getAuthorizationUrl() {
+    const clientId = await this.getClientId();
+    
+    const codeVerifier = crypto.randomBytes(32).toString('base64url');
+    const codeChallenge = crypto
+      .createHash('sha256')
+      .update(codeVerifier)
+      .digest('base64url');
+      
+    const state = uuidv4();
+    
+    const params = new URLSearchParams({
+      response_type: 'code',
+      client_id: clientId,
+      redirect_uri: process.env.SWIGGY_REDIRECT_URI || 'http://localhost:3000/auth/callback',
+      code_challenge: codeChallenge,
+      code_challenge_method: 'S256',
+      state: state,
+      scope: 'mcp:tools'
+    });
+    
+    const url = `https://mcp.swiggy.com/auth/authorize?${params}`;
+    logger.info('Auth: Generated PKCE OAuth URL');
 
-    logger.info('Auth: Exchanging code for tokens (stubbed)');
+    // Store verifier keyed by state for 10 minutes
+    this.pendingVerifiers.set(state, codeVerifier);
+    setTimeout(() => this.pendingVerifiers.delete(state), 10 * 60 * 1000);
+    
+    return { url, state, codeVerifier };
+  }
 
-    const mockSwiggyUser = {
-      swiggyId: `swiggy_user_${uuidv4().slice(0, 8)}`,
-      email: 'user@example.com',
-      name: 'BiteWise User',
+  /**
+   * Exchange an authorization code for Swiggy tokens via actual token endpoint.
+   */
+  async exchangeCodeForTokens(code, codeVerifier, redirectUri) {
+    logger.info('Auth: Exchanging code for tokens with Swiggy API');
+
+    const clientId = await this.getClientId();
+
+    const response = await fetch('https://mcp.swiggy.com/auth/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        grant_type: 'authorization_code',
+        code,
+        code_verifier: codeVerifier,
+        client_id: clientId,
+        redirect_uri: redirectUri || process.env.SWIGGY_REDIRECT_URI || 'http://localhost:3000/auth/callback'
+      })
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      logger.error('Auth: Token exchange failed', { status: response.status, response: errorText });
+      throw new Error(`Token exchange failed: ${response.status}`);
+    }
+
+    const data = await response.json();
+    
+    // Attempt to decode the JWT access_token to extract user sub/email
+    const decodedToken = jwt.decode(data.access_token);
+    
+    const swiggyUser = {
+      swiggyId: decodedToken?.sub || `swiggy_user_${uuidv4().slice(0, 8)}`,
+      email: decodedToken?.email || 'user@example.com',
+      name: decodedToken?.name || 'BiteWise User',
     };
 
-    const mockTokens = {
-      accessToken: `mock_access_${uuidv4()}`,
-      refreshToken: `mock_refresh_${uuidv4()}`,
-      expiresIn: 3600, // 1 hour
+    const tokens = {
+      accessToken: data.access_token,
+      refreshToken: data.refresh_token || `mock_refresh_${uuidv4()}`,
+      expiresIn: data.expires_in || 432000, // Default 5 days
     };
 
-    return { user: mockSwiggyUser, tokens: mockTokens };
+    return { user: swiggyUser, tokens };
   }
 
   /**
    * Handle the full OAuth callback: exchange code, create/update user, store tokens, create session.
    */
-  async handleCallback(code, codeVerifier) {
-    const { user: swiggyUser, tokens } = await this.exchangeCodeForTokens(code, codeVerifier);
+  async handleCallback(code, codeVerifier, redirectUri) {
+    const { user: swiggyUser, tokens } = await this.exchangeCodeForTokens(code, codeVerifier, redirectUri);
 
     // Upsert user
     const user = await this.prisma.user.upsert({
@@ -187,13 +247,35 @@ export class AuthService {
   }
 
   /**
-   * Logout — delete the session.
+   * Logout — delete the session and revoke Swiggy tokens.
    */
   async logout(userId, jwtToken) {
+    // Attempt to revoke Swiggy session first
+    try {
+      const swiggyToken = await this.getSwiggyToken(userId);
+      if (swiggyToken) {
+        await fetch('https://mcp.swiggy.com/auth/logout', {
+          method: 'POST',
+          headers: {
+            'Authorization': `Bearer ${swiggyToken}`
+          }
+        });
+        logger.info('Auth: Revoked Swiggy session', { userId });
+      }
+    } catch (err) {
+      logger.error('Auth: Failed to revoke Swiggy session', { error: err.message });
+    }
+
     await this.prisma.session.deleteMany({
       where: { userId, jwtToken },
     });
-    logger.info('Auth: User logged out', { userId });
+    
+    // Also drop OAuth tokens to be safe
+    await this.prisma.oauthToken.deleteMany({
+      where: { userId }
+    });
+
+    logger.info('Auth: User logged out locally', { userId });
   }
 
   /**

@@ -66,7 +66,7 @@ apiRouter.use('/auth', createAuthRouter(authService));
 
 // Protected routes (auth required)
 const protect = authMiddleware(authService);
-apiRouter.use('/user', protect, createUserRouter(prisma));
+apiRouter.use('/user', protect, createUserRouter(prisma, mcpService, authService));
 apiRouter.use('/agent', protect, createAgentRouter(agentService));
 apiRouter.use('/orders', protect, createOrderRouter(prisma, mcpService));
 
