@@ -43,7 +43,7 @@ dependencies:
   # Shared preferences (used as web fallback for secure storage)
   shared_preferences: ^2.3.3
   url_launcher: ^6.3.2
-  app_links: ^7.1.1
+  app_links: ^6.4.1
 
 dev_dependencies:
   flutter_test:
