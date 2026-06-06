@@ -7,7 +7,7 @@ RUN npm ci --production
 
 COPY . .
 
-RUN npx prisma generate
+RUN npx prisma generate --schema=src/db/prisma/schema.prisma
 
 EXPOSE 8080
 
